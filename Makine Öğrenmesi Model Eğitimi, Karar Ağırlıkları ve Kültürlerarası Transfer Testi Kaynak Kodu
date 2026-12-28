@@ -1,0 +1,53 @@
+#PYTHON DİLİNDE YAZILMIŞTIR
+import pandas as pd
+import numpy as np
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.neural_network import MLPClassifier
+from sklearn.metrics import accuracy_score
+
+# 1. VERİ SETLERİNİN YÜKLENMESİ VE ÖZELLİK MÜHENDİSLİĞİ
+df_tr = pd.read_csv('turkiye_verisi.csv')
+df_global = pd.read_csv('global.csv', low_memory=False)
+
+temel_girdiler = ['Q15', 'Q18a', 'Q18e', 'Q18g', 'Q18h', 'Q18i', 'Q18l', 'Q24g']
+ek_girdiler = ['Q26e', 'Q29e', 'Q16']
+hedefler = ['Q27b', 'Q22j']
+
+def veri_hazirla(data):
+    v = data[temel_girdiler + ek_girdiler + hedefler].apply(pd.to_numeric, errors='coerce').dropna().reset_index(drop=True)
+    v['Aktif_Pasif_Farki'] = (v['Q18e'] + v['Q18g'] + v['Q18i']) - (v['Q18a'] * 2)
+    v['Genel_Kullanim_Endeksi'] = v[temel_girdiler].mean(axis=1)
+    return v
+
+v_tr = veri_hazirla(df_tr)
+v_global = veri_hazirla(df_global)
+tum_girdiler = temel_girdiler + ek_girdiler + ['Aktif_Pasif_Farki', 'Genel_Kullanim_Endeksi']
+
+# 2. TÜRKİYE YEREL MODELİ EĞİTİMİ (İLK n=800) VE DIŞ TESTİ
+scaler_tr = StandardScaler()
+X_tr_train = scaler_tr.fit_transform(v_tr[tum_girdiler].iloc[:800])
+X_tr_test  = scaler_tr.transform(v_tr[tum_girdiler].iloc[800:])
+
+y_tr_not_train, y_tr_not_test   = (v_tr['Q27b'].iloc[:800] >= 4).astype(int), (v_tr['Q27b'].iloc[800:] >= 4).astype(int)
+y_tr_risk_train, y_tr_risk_test = (v_tr['Q22j'].iloc[:800] >= 4).astype(int), (v_tr['Q22j'].iloc[800:] >= 4).astype(int)
+
+log_not  = LogisticRegression(C=0.5, max_iter=1500, random_state=42).fit(X_tr_train, y_tr_not_train)
+log_risk = LogisticRegression(C=0.5, max_iter=1500, random_state=42).fit(X_tr_train, y_tr_risk_train)
+
+print(f"Türkiye Yerel Model -> Not Katkısı: %{accuracy_score(y_tr_not_test, log_not.predict(X_tr_test))*100:.2f} | Risk: %{accuracy_score(y_tr_risk_test, log_risk.predict(X_tr_test))*100:.2f}")
+
+# 3. KÜRESEL MODEL VE KÜLTÜRLERARASI TRANSFER TESTİ (N=15.907)
+bolme = int(len(v_global) * 0.8)
+scaler_g = StandardScaler()
+X_g_train = scaler_g.fit_transform(v_global[tum_girdiler].iloc[:bolme])
+X_g_test  = scaler_g.transform(v_global[tum_girdiler].iloc[bolme:])
+
+y_g_not_train, y_g_not_test   = (v_global['Q27b'].iloc[:bolme] >= 4).astype(int), (v_global['Q27b'].iloc[bolme:] >= 4).astype(int)
+y_g_risk_train, y_g_risk_test = (v_global['Q22j'].iloc[:bolme] >= 4).astype(int), (v_global['Q22j'].iloc[bolme:] >= 4).astype(int)
+
+mod_g_not  = LogisticRegression(C=0.5, max_iter=1500).fit(X_g_train, y_g_not_train)
+mod_g_risk = LogisticRegression(C=0.5, max_iter=1500).fit(X_g_train, y_g_risk_train)
+
+X_tr_transfer = scaler_g.transform(v_tr[tum_girdiler].iloc[800:])
+print(f"Küresel Model (Transfer) -> Not Katkısı: %{accuracy_score(y_tr_not_test, mod_g_not.predict(X_tr_transfer))*100:.2f} | Risk: %{accuracy_score(y_tr_risk_test, mod_g_risk.predict(X_tr_transfer))*100:.2f}")
