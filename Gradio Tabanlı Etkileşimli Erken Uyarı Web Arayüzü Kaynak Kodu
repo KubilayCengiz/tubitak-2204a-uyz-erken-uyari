@@ -1,0 +1,74 @@
+#PYTHON DİLİNDE YAZILMIŞTIR
+import gradio as gr
+import pandas as pd
+import numpy as np
+from sklearn.preprocessing import StandardScaler
+from sklearn.linear_model import LogisticRegression
+
+# 1. ARKA PLAN TAHMİN MOTORUNUN EĞİTİLMESİ
+df = pd.read_csv('turkiye_verisi.csv')
+temel_girdiler = ['Q15', 'Q18a', 'Q18e', 'Q18g', 'Q18h', 'Q18i', 'Q18l', 'Q24g']
+ek_girdiler = ['Q26e', 'Q29e', 'Q16']
+hedefler = ['Q27b', 'Q22j']
+
+veri = df[temel_girdiler + ek_girdiler + hedefler].apply(pd.to_numeric, errors='coerce').dropna().reset_index(drop=True)
+veri['Aktif_Pasif_Farki'] = (veri['Q18e'] + veri['Q18g'] + veri['Q18i']) - (veri['Q18a'] * 2)
+veri['Genel_Kullanim_Endeksi'] = veri[temel_girdiler].mean(axis=1)
+
+tum_girdiler = temel_girdiler + ek_girdiler + ['Aktif_Pasif_Farki', 'Genel_Kullanim_Endeksi']
+
+scaler = StandardScaler()
+X_train = scaler.fit_transform(veri[tum_girdiler].iloc[:800])
+y_not_train = (veri['Q27b'].iloc[:800] >= 4).astype(int)
+y_risk_train = (veri['Q22j'].iloc[:800] >= 4).astype(int)
+
+log_not = LogisticRegression(C=0.5, max_iter=1500, random_state=42).fit(X_train, y_not_train)
+log_risk = LogisticRegression(C=0.5, max_iter=1500, random_state=42).fit(X_train, y_risk_train)
+
+# 2. GERÇEK ZAMANLI ANALİZ VE UYARI FONKSİYONU
+def analiz_et(q15, q18a, q18e, q18g, q18h, q18i, q18l, q24g, q26e, q29e, q16):
+    aktif_pasif = (q18e + q18g + q18i) - (q18a * 2)
+    genel_endeks = np.mean([q15, q18a, q18e, q18g, q18h, q18i, q18l, q24g])
+    
+    girdi_df = pd.DataFrame([[q15, q18a, q18e, q18g, q18h, q18i, q18l, q24g, q26e, q29e, q16, aktif_pasif, genel_endeks]], 
+                            columns=tum_girdiler)
+    girdi_scaled = scaler.transform(girdi_df)
+    
+    not_olasilik = log_not.predict_proba(girdi_scaled)[0][1] * 100
+    risk_olasilik = log_risk.predict_proba(girdi_scaled)[0][1] * 100
+    
+    if risk_olasilik >= 60 and not_olasilik < 60:
+        durum = "YÜKSEK BİLİŞSEL TEMBELLEŞME RİSKİ: Yapay zekayı doğrudan ödev/kod ürettirmek için yoğun kullanıyorsunuz. Aktif sınava çalışma ve sorgulama ağırlığınızı artırmalısınız."
+    elif not_olasilik >= 65 and risk_olasilik < 60:
+        durum = "OPTİMAL VE VERİMLİ KULLANIM: Yapay zekayı aktif öğrenme asistanı olarak kullanıyorsunuz. Ders notlarınıza olumlu katkı olasılığı çok yüksek."
+    else:
+        durum = "DENGELİ / ORTA RİSKLİ KULLANIM: Hem verimlilik artışı hem de öğrenme kaybı riski bir arada bulunuyor. Pasif kopyala-yapıştır kullanımını sınırlandırmanız önerilir."
+        
+    return f"%{not_olasilik:.1f}", f"%{risk_olasilik:.1f}", durum
+
+# 3. WEB ARAYÜZÜ BİLEŞENLERİ
+arayuz = gr.Interface(
+    fn=analiz_et,
+    inputs=[
+        gr.Slider(1, 5, step=1, value=3, label="1. Genel ChatGPT Kullanım Yoğunluğunuz (1: Nadiren - 5: Çok Yoğun)"),
+        gr.Slider(1, 5, step=1, value=3, label="2. Ödev ve Akademik Yazım Yaptırma Sıklığı (1: Hiç - 5: Her Zaman)"),
+        gr.Slider(1, 5, step=1, value=3, label="3. Beyin Fırtınası ve Fikir Üretme Sıklığı"),
+        gr.Slider(1, 5, step=1, value=4, label="4. Uzun Metinleri Özetleme Sıklığı"),
+        gr.Slider(1, 5, step=1, value=2, label="5. Matematik ve Hesaplama Yardımı Sıklığı"),
+        gr.Slider(1, 5, step=1, value=3, label="6. Sınavlara Hazırlık / Çalışma Desteği Sıklığı"),
+        gr.Slider(1, 5, step=1, value=2, label="7. Kodlama / Programlama Desteği Sıklığı"),
+        gr.Slider(1, 5, step=1, value=3, label="8. Verdiği Bilginin Doğruluğuna Güven Düzeyiniz"),
+        gr.Slider(1, 5, step=1, value=4, label="9. Ders Çalışma Verimliliğinize Katkı Algınız"),
+        gr.Slider(1, 5, step=1, value=3, label="10. Eleştirel Düşünme Becerinize Katkı Algınız"),
+        gr.Slider(1, 5, step=1, value=4, label="11. Genel Deneyim Memnuniyetiniz (1: Çok Kötü - 5: Çok İyi)")
+    ],
+    outputs=[
+        gr.Textbox(label="Ders Notuna Olumlu Katkı Olasılığı"),
+        gr.Textbox(label="Öğrenme Kaybı (Bilişsel Tembelleşme) Riski"),
+        gr.Textbox(label="Yapay Zeka Erken Uyarı Tavsiyesi", lines=3)
+    ],
+    title="🎓 Yapay Zeka Akademik Etki ve Erken Uyarı Sistemi (TÜBİTAK 2204-A)",
+    description="Türkiye örneklemi (n=800 eğitim) ile optimize edilmiş makine öğrenmesi modeli. Kendi kullanım alışkanlıklarınızı seçerek akademik başarı ve öğrenme kaybı riskinizi anında test edin."
+)
+
+arayuz.launch(share=True)
